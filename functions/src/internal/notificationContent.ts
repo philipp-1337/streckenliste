@@ -4,6 +4,9 @@ export type EntrySummary = {
   wildart?: string;
   datum?: string;
   jaeger?: string;
+  fachbegriff?: string;
+  gewicht?: string;
+  fallwild?: boolean;
   ablehnungsGrund?: string;
 };
 
@@ -19,9 +22,56 @@ export const formatGermanDate = (isoDate: string | undefined): string => {
 };
 
 // Only field labels are listed, never their values: a weight or revenue
-// correction would otherwise put figures on the lock screen.
+// correction would otherwise put figures on the lock screen. This does not
+// apply to the "created" notification below, which deliberately does show
+// wildart/fachbegriff/gewicht so the push reads as a full, natural sentence.
 const fieldList = (changedFields: ChangedField[]): string =>
   changedFields.map((field) => field.label).join(", ");
+
+const firstName = (name: string): string => name.trim().split(/\s+/)[0] || name;
+
+// Fachbegriffe kommen aus der festen Liste in src/data/wildarten.ts (kein
+// Freitext), daher genügt eine Lookup-Tabelle statt Grammatik-Heuristik.
+// Mehrteilige Begriffe (z.B. "Junger Hirsch") und schwache Nomen (z.B.
+// "Waschbär" -> "Waschbären") sind als vollständige Akkusativ-Phrase
+// hinterlegt, nicht nur als Artikel.
+const ACCUSATIVE_PHRASES: Record<string, string> = {
+  "Hirschkalb": "ein Hirschkalb",
+  "Damhirschkalb": "ein Damhirschkalb",
+  "Schmaltier": "ein Schmaltier",
+  "Schmalspießer": "einen Schmalspießer",
+  "Alttier": "ein Alttier",
+  "Junger Hirsch": "einen jungen Hirsch",
+  "Mittelalter Hirsch": "einen mittelalten Hirsch",
+  "Alter Hirsch": "einen alten Hirsch",
+  "Junger Damhirsch": "einen jungen Damhirsch",
+  "Mittelalter Damhirsch": "einen mittelalten Damhirsch",
+  "Alter Damhirsch": "einen alten Damhirsch",
+  "Bockkitz": "ein Bockkitz",
+  "Rickenkitz": "ein Rickenkitz",
+  "Schmalreh": "ein Schmalreh",
+  "Jährling": "einen Jährling",
+  "Ricke": "eine Ricke",
+  "Rehbock": "einen Rehbock",
+  "Frischling": "einen Frischling",
+  "Überläuferbache": "eine Überläuferbache",
+  "Überläuferkeiler": "einen Überläuferkeiler",
+  "Bache": "eine Bache",
+  "Keiler": "einen Keiler",
+  "Fuchs": "einen Fuchs",
+  "Dachs": "einen Dachs",
+  "Marder": "einen Marder",
+  "Waschbär": "einen Waschbären",
+  "Nutria": "eine Nutria",
+  "Marderhund": "einen Marderhund",
+};
+
+// Fällt ein Fachbegriff nicht in die Tabelle (z.B. künftig neu angelegte
+// Wildart), wird er ohne Artikel eingesetzt statt ein falsches Geschlecht zu
+// raten. "hat ... Keiler erlegt" ist grammatikalisch unauffällig, "hat ...
+// einen Ricke erlegt" wäre ein sichtbarer Fehler.
+const accusativePhrase = (fachbegriff: string): string =>
+  ACCUSATIVE_PHRASES[fachbegriff] ?? fachbegriff;
 
 export const buildNotification = (
   kinds: EventKind[],
@@ -42,13 +92,25 @@ export const buildNotification = (
   }
 
   if (has("created")) {
-    const who = entry.jaeger || actorName;
-    const suffix = has("awaiting_approval") ?
+    const jaegerVorname = firstName(entry.jaeger || actorName);
+    // "Sonstige" ist nur ein Sammel-Kategoriename ohne eigene Aussagekraft
+    // (Fuchs, Waschbär, ... teilen sich diese Wildart) - Titel und Klammerzusatz
+    // zeigen hier den Fachbegriff statt der nichtssagenden Kategorie.
+    const isSonstige = entry.wildart === "Sonstige";
+    const displaySubject = isSonstige ? (entry.fachbegriff || subject) : subject;
+    const noun = entry.fachbegriff || displaySubject;
+    const nounPhrase = entry.fachbegriff ? accusativePhrase(entry.fachbegriff) : noun;
+    const details: string[] = [];
+    if (!isSonstige && entry.wildart && entry.wildart !== noun) details.push(entry.wildart);
+    if (entry.gewicht) details.push(`${entry.gewicht}kg`);
+    const detailsPart = details.length > 0 ? ` (${details.join("; ")})` : "";
+    const verb = entry.fallwild ? "als Fallwild gemeldet" : "erlegt";
+    const parenthetical = has("awaiting_approval") ?
       "wartet auf Freigabe" :
-      `angelegt von ${actorName}`;
+      firstName(actorName);
     return {
-      title: `Neuer Eintrag: ${subject}`,
-      body: `${who}, ${date} — ${suffix}`,
+      title: `Neuer Eintrag: ${displaySubject}`,
+      body: `${jaegerVorname} hat am ${date} ${nounPhrase}${detailsPart} ${verb}. (${parenthetical})`,
     };
   }
 

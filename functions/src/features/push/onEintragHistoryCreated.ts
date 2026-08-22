@@ -52,6 +52,8 @@ type TriggerParams = {jagdbezirkId: string; eintragId: string};
 const asString = (value: unknown): string | undefined =>
   typeof value === "string" && value.length > 0 ? value : undefined;
 
+const asBoolean = (value: unknown): boolean => value === true;
+
 const asChangedFields = (value: unknown): ChangedField[] =>
   Array.isArray(value) ?
     value.flatMap((item) => {
@@ -130,6 +132,9 @@ export const handleHistoryCreated = async (
     wildart: asString(entryData.wildart),
     datum: asString(entryData.datum),
     jaeger: asString(entryData.jaeger),
+    fachbegriff: asString(entryData.fachbegriff),
+    gewicht: asString(entryData.gewicht),
+    fallwild: asBoolean(entryData.fallwild),
     ablehnungsGrund: asString(history.reason) ?? asString(entryData.ablehnungsGrund),
   };
   const message = {

@@ -33,26 +33,112 @@ test("Ablehnung ohne Grund laesst den Grund-Teil weg", () => {
   assert.equal(result.body, "Rehwild vom 08.05.2026");
 });
 
-test("neuer Eintrag mit Handlungsbedarf nennt Jaeger und Freigabe-Hinweis", () => {
+test("neuer Eintrag mit Handlungsbedarf nennt Jaeger-Vornamen und Freigabe-Hinweis", () => {
   const result = buildNotification(
     ["created", "awaiting_approval"],
-    {wildart: "Schwarzwild", datum: "2026-07-18", jaeger: "Toni Bitter"},
+    {
+      wildart: "Schwarzwild",
+      datum: "2026-07-18",
+      jaeger: "Toni Bitter",
+      fachbegriff: "Keiler",
+      gewicht: "61",
+    },
     "Toni Bitter",
     [],
   );
   assert.equal(result.title, "Neuer Eintrag: Schwarzwild");
-  assert.equal(result.body, "Toni Bitter, 18.07.2026 — wartet auf Freigabe");
+  assert.equal(
+    result.body,
+    "Toni hat am 18.07.2026 einen Keiler (Schwarzwild; 61kg) erlegt. (wartet auf Freigabe)",
+  );
 });
 
-test("neuer Eintrag ohne Handlungsbedarf nennt den Akteur", () => {
+test("neuer Eintrag ohne Handlungsbedarf nennt den Akteur-Vornamen in Klammern", () => {
   const result = buildNotification(
     ["created"],
-    {wildart: "Schwarzwild", datum: "2026-07-18", jaeger: "Toni Bitter"},
+    {
+      wildart: "Schwarzwild",
+      datum: "2026-07-18",
+      jaeger: "Toni Bitter",
+      fachbegriff: "Keiler",
+      gewicht: "61",
+    },
     "Uwe Hallmann",
     [],
   );
   assert.equal(result.title, "Neuer Eintrag: Schwarzwild");
-  assert.equal(result.body, "Toni Bitter, 18.07.2026 — angelegt von Uwe Hallmann");
+  assert.equal(
+    result.body,
+    "Toni hat am 18.07.2026 einen Keiler (Schwarzwild; 61kg) erlegt. (Uwe)",
+  );
+});
+
+test("neuer Eintrag ohne Fachbegriff/Gewicht bleibt lesbar", () => {
+  const result = buildNotification(
+    ["created"],
+    {wildart: "Rehwild", datum: "2026-07-18", jaeger: "Toni Bitter"},
+    "Uwe Hallmann",
+    [],
+  );
+  assert.equal(result.body, "Toni hat am 18.07.2026 Rehwild erlegt. (Uwe)");
+});
+
+test("unbekannter Fachbegriff bekommt keinen geratenen Artikel", () => {
+  const result = buildNotification(
+    ["created"],
+    {wildart: "Rehwild", datum: "2026-07-18", jaeger: "Toni Bitter", fachbegriff: "Luchs"},
+    "Uwe Hallmann",
+    [],
+  );
+  assert.equal(result.body, "Toni hat am 18.07.2026 Luchs (Rehwild) erlegt. (Uwe)");
+});
+
+test("Fallwild wird gemeldet statt erlegt", () => {
+  const result = buildNotification(
+    ["created"],
+    {
+      wildart: "Rehwild",
+      datum: "2026-07-18",
+      jaeger: "Toni Bitter",
+      fachbegriff: "Ricke",
+      gewicht: "22",
+      fallwild: true,
+    },
+    "Uwe Hallmann",
+    [],
+  );
+  assert.equal(
+    result.body,
+    "Toni hat am 18.07.2026 eine Ricke (Rehwild; 22kg) als Fallwild gemeldet. (Uwe)",
+  );
+});
+
+test("Sonstige zeigt den Fachbegriff statt der Sammelkategorie im Titel und laesst sie im Text weg", () => {
+  const result = buildNotification(
+    ["created"],
+    {wildart: "Sonstige", datum: "2026-07-18", jaeger: "Toni Bitter", fachbegriff: "Waschbär"},
+    "Uwe Hallmann",
+    [],
+  );
+  assert.equal(result.title, "Neuer Eintrag: Waschbär");
+  assert.equal(result.body, "Toni hat am 18.07.2026 einen Waschbären erlegt. (Uwe)");
+});
+
+test("Sonstige mit Gewicht zeigt nur das Gewicht in Klammern, nicht die Kategorie", () => {
+  const result = buildNotification(
+    ["created"],
+    {
+      wildart: "Sonstige",
+      datum: "2026-07-18",
+      jaeger: "Toni Bitter",
+      fachbegriff: "Fuchs",
+      gewicht: "7",
+    },
+    "Uwe Hallmann",
+    [],
+  );
+  assert.equal(result.title, "Neuer Eintrag: Fuchs");
+  assert.equal(result.body, "Toni hat am 18.07.2026 einen Fuchs (7kg) erlegt. (Uwe)");
 });
 
 test("Freigabe und Zuruecksetzen sind unterscheidbar", () => {
