@@ -80,6 +80,11 @@ export const buildNotification = (
   changedFields: ChangedField[],
 ): {title: string; body: string} => {
   const subject = entry.wildart || "Eintrag";
+  // "Sonstige" ist nur ein Sammel-Kategoriename ohne eigene Aussagekraft
+  // (Fuchs, Waschbär, ... teilen sich diese Wildart) - überall wo sonst die
+  // Wildart auftauchen würde, zeigen wir stattdessen den Fachbegriff.
+  const isSonstige = entry.wildart === "Sonstige";
+  const displaySubject = isSonstige ? (entry.fachbegriff || subject) : subject;
   const date = formatGermanDate(entry.datum);
   const has = (kind: EventKind) => kinds.includes(kind);
 
@@ -87,17 +92,12 @@ export const buildNotification = (
     const reason = entry.ablehnungsGrund ? ` — Grund: ${entry.ablehnungsGrund}` : "";
     return {
       title: "Eintrag abgelehnt",
-      body: `${subject} vom ${date}${reason}`,
+      body: `${displaySubject} vom ${date}${reason}`,
     };
   }
 
   if (has("created")) {
     const jaegerVorname = firstName(entry.jaeger || actorName);
-    // "Sonstige" ist nur ein Sammel-Kategoriename ohne eigene Aussagekraft
-    // (Fuchs, Waschbär, ... teilen sich diese Wildart) - Titel und Klammerzusatz
-    // zeigen hier den Fachbegriff statt der nichtssagenden Kategorie.
-    const isSonstige = entry.wildart === "Sonstige";
-    const displaySubject = isSonstige ? (entry.fachbegriff || subject) : subject;
     const noun = entry.fachbegriff || displaySubject;
     const nounPhrase = entry.fachbegriff ? accusativePhrase(entry.fachbegriff) : noun;
     const details: string[] = [];
@@ -117,20 +117,20 @@ export const buildNotification = (
   if (has("deleted")) {
     return {
       title: "Eintrag gelöscht",
-      body: `${subject} vom ${date} — gelöscht von ${actorName}`,
+      body: `${displaySubject} vom ${date} — gelöscht von ${actorName}`,
     };
   }
 
   if (has("status_change")) {
     return {
       title: "Eintrag aktualisiert",
-      body: `${subject} vom ${date} — geändert von ${actorName}`,
+      body: `${displaySubject} vom ${date} — geändert von ${actorName}`,
     };
   }
 
   const fields = fieldList(changedFields);
   return {
     title: "Eintrag geändert",
-    body: `${subject} vom ${date} — ${fields || `geändert von ${actorName}`}`,
+    body: `${displaySubject} vom ${date} — ${fields || `geändert von ${actorName}`}`,
   };
 };

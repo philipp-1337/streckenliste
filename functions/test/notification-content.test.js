@@ -141,6 +141,19 @@ test("Sonstige mit Gewicht zeigt nur das Gewicht in Klammern, nicht die Kategori
   assert.equal(result.body, "Toni hat am 18.07.2026 einen Fuchs (7kg) erlegt. (Uwe)");
 });
 
+test("Sonstige zeigt den Fachbegriff auch bei Statuswechsel, Ablehnung und Loeschung", () => {
+  const entry = {wildart: "Sonstige", datum: "2026-08-30", fachbegriff: "Waschbär"};
+
+  const approved = buildNotification(["status_change"], entry, "Uwe Hallmann", []);
+  assert.equal(approved.body, "Waschbär vom 30.08.2026 — geändert von Uwe Hallmann");
+
+  const rejected = buildNotification(["rejected"], entry, "Uwe Hallmann", []);
+  assert.equal(rejected.body, "Waschbär vom 30.08.2026");
+
+  const deleted = buildNotification(["deleted"], entry, "Uwe Hallmann", []);
+  assert.equal(deleted.body, "Waschbär vom 30.08.2026 — gelöscht von Uwe Hallmann");
+});
+
 test("Freigabe und Zuruecksetzen sind unterscheidbar", () => {
   const approved = buildNotification(
     ["status_change"],
