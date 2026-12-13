@@ -37,3 +37,8 @@ After every code modification, run `bun run lint` and `bun run build`. If and on
 ## Security & Configuration Tips
 
 Firebase is central to the app. Review changes to [`src/firebase.ts`](/Users/philipp.kanter/Developer/Random/streckenliste/src/firebase.ts), [`firestore.rules`](/Users/philipp.kanter/Developer/Random/streckenliste/firestore.rules), and [`firebase.json`](/Users/philipp.kanter/Developer/Random/streckenliste/firebase.json) carefully. Do not weaken Firestore rules for convenience, and verify any auth or data-access change against admin/user role boundaries before merging.
+
+## Future Feature Ideas
+
+- Generate entry history on the server so that users cannot log changes that did not occur or trigger misleading push notifications.
+- Consider multi-factor authentication for privileged accounts; first assess Firebase plan requirements and the desired sign-in flow.
