@@ -29,15 +29,10 @@ service cloud.firestore {
       return request.auth != null && request.auth.uid == userId;
     }
 
-    // Spiegelt die Eigentümer-Prüfung der update/delete-Regeln für Einträge.
-    // Bewusst ohne userId-Vergleich als alleinigen Treffer: userId benennt in
-    // den Altdaten den Eintragenden, nicht den Eigentümer.
+    // userId bezeichnet den Erfasser, nicht den zugeordneten Jäger.
     function ownsEntryData(data, jagdbezirkId) {
-      return data.get('userId', '') == request.auth.uid ||
-        (
-          data.get('jaegerId', '') != '' &&
-          data.get('jaegerId', '') == getAssignedJaegerId(jagdbezirkId)
-        );
+      return data.get('jaegerId', '') != '' &&
+        data.get('jaegerId', '') == getAssignedJaegerId(jagdbezirkId);
     }
 
     // Regeln werten jeden Write eines Batches gegen den Stand VOR dem Commit
@@ -158,15 +153,10 @@ service cloud.firestore {
 
     // Entries within a Jagdbezirk
     match /jagdbezirke/{jagdbezirkId}/eintraege/{eintragId} {
-      allow read: if request.auth != null && (
-        (getUserData().get('jagdbezirkId', '') == jagdbezirkId && getUserData().get('role', '') == 'admin') ||
-        resource.data.userId == request.auth.uid ||
-        (
-          getUserData().get('jagdbezirkId', '') == jagdbezirkId &&
-          'jaegerId' in resource.data &&
-          resource.data.jaegerId != ''
-        )
-      );
+      allow read: if request.auth != null &&
+        getUserData().get('jagdbezirkId', '') == jagdbezirkId &&
+        (isAdmin() || (resource.data.jaegerId != '' &&
+          resource.data.jaegerId == getAssignedJaegerId(jagdbezirkId)));
 
       // Allow create if user belongs to the district and sets their own userId
       // Users must set status='pending' and their fixed jaegerId; admins may set status='approved'
@@ -188,9 +178,7 @@ service cloud.firestore {
       // Only admins may change status to 'approved' or 'rejected', or write ablehnungsGrund
     allow update: if request.auth != null &&
              getUserData().get('jagdbezirkId', '') == jagdbezirkId &&
-             (isAdmin() || resource.data.userId == request.auth.uid || 
-               ('jaegerId' in resource.data && resource.data.jaegerId == getAssignedJaegerId(jagdbezirkId))
-             ) &&
+             (isAdmin() || ownsEntryData(resource.data, jagdbezirkId)) &&
              isValidEntry(jagdbezirkId) &&
              (isAdmin() ||
               (
@@ -204,9 +192,7 @@ service cloud.firestore {
       // Allow delete if user is admin OR owns the entry (no data validation needed)
     allow delete: if request.auth != null &&
              getUserData().get('jagdbezirkId', '') == jagdbezirkId &&
-             (isAdmin() || resource.data.userId == request.auth.uid || 
-               ('jaegerId' in resource.data && resource.data.jaegerId == getAssignedJaegerId(jagdbezirkId))
-             );
+             (isAdmin() || ownsEntryData(resource.data, jagdbezirkId));
 
       // Änderungsverlauf – nur Admin kann lesen, History-Einträge sind unveränderlich
       match /history/{historyId} {

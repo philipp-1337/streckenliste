@@ -13,7 +13,7 @@ import {
   assertSucceeds,
   initializeTestEnvironment,
 } from "@firebase/rules-unit-testing";
-import { doc, getDoc, setDoc, updateDoc, writeBatch, deleteDoc, serverTimestamp } from "firebase/firestore";
+import { collection, doc, getDoc, getDocs, onSnapshot, query, where, setDoc, updateDoc, writeBatch, deleteDoc, serverTimestamp } from "firebase/firestore";
 
 const BEZIRK = "gjb-test";
 const ADMIN = "admin-uid";
@@ -97,6 +97,94 @@ test.before(async () => {
 
 test.after(async () => {
   await testEnv?.cleanup();
+});
+
+test("Member liest nur Abschüsse des zugewiesenen Jägers, unabhängig von Erfasser und Status", async () => {
+  await testEnv.withSecurityRulesDisabled(async (context) => {
+    const db = context.firestore();
+    for (const status of ["pending", "approved", "rejected"]) {
+      await setDoc(doc(db, entryPath(`assigned-${status}`)), validEntry({ userId: ADMIN, status }));
+    }
+    await setDoc(doc(db, entryPath("recorded-for-other")), validEntry({ userId: MEMBER, jaegerId: "other-jaeger" }));
+  });
+  const db = testEnv.authenticatedContext(MEMBER).firestore();
+  for (const status of ["pending", "approved", "rejected"]) {
+    await assertSucceeds(getDoc(doc(db, entryPath(`assigned-${status}`))));
+  }
+  await assertFails(getDoc(doc(db, entryPath("foreign-entry"))));
+  await assertFails(getDoc(doc(db, entryPath("recorded-for-other"))));
+  await assertFails(getDocs(query(collection(db, `jagdbezirke/${BEZIRK}/eintraege`), where("userId", "==", MEMBER))));
+});
+
+test("Listenabfrage und Echtzeit-Listener liefern zugeordnete Abschüsse", async () => {
+  const db = testEnv.authenticatedContext(MEMBER).firestore();
+  const q = query(collection(db, `jagdbezirke/${BEZIRK}/eintraege`), where("jaegerId", "==", "member-jaeger"));
+  const snapshot = await assertSucceeds(getDocs(q));
+  assert.ok(snapshot.docs.some((entry) => entry.id === "assigned-approved"));
+  assert.ok(snapshot.docs.every((entry) => entry.data().jaegerId === "member-jaeger"));
+  const live = await assertSucceeds(new Promise((resolve, reject) => {
+    const unsubscribe = onSnapshot(q, (result) => { unsubscribe(); resolve(result); }, reject);
+  }));
+  assert.ok(live.docs.some((entry) => entry.id === "assigned-approved"));
+});
+
+test("Member darf einen vom Admin erfassten eigenen Abschuss bearbeiten und protokollieren", async () => {
+  const db = testEnv.authenticatedContext(MEMBER).firestore();
+  const batch = writeBatch(db);
+  batch.update(doc(db, entryPath("assigned-pending")), { gewicht: "35" });
+  batch.set(doc(db, historyPath("assigned-pending", "member-update")), historyDoc("updated", MEMBER));
+  await assertSucceeds(batch.commit());
+});
+
+test("Mehrere Nutzer mit demselben Jägerprofil sehen dieselben zugeordneten Abschüsse", async () => {
+  await testEnv.withSecurityRulesDisabled(async (context) => {
+    const db = context.firestore();
+    await setDoc(doc(db, "users", "shared"), { role: "user", jagdbezirkId: BEZIRK });
+    await setDoc(doc(db, `jagdbezirke/${BEZIRK}/userAssignments`, "shared"), { jaegerId: "member-jaeger" });
+  });
+  const db = testEnv.authenticatedContext("shared").firestore();
+  await assertSucceeds(getDoc(doc(db, entryPath("assigned-approved"))));
+  await assertFails(getDoc(doc(db, entryPath("foreign-entry"))));
+});
+
+test("Member darf selbst erfassten Abschuss eines anderen Jägers nicht ändern, löschen oder protokollieren", async () => {
+  const db = testEnv.authenticatedContext(MEMBER).firestore();
+  await assertFails(updateDoc(doc(db, entryPath("recorded-for-other")), { gewicht: "21", jaegerId: "member-jaeger" }));
+  await assertFails(deleteDoc(doc(db, entryPath("recorded-for-other"))));
+  await assertFails(setDoc(doc(db, historyPath("recorded-for-other", "forged")), historyDoc("updated", MEMBER)));
+});
+
+test("Zuordnung hat Vorrang, Altzuordnung greift nur ohne Assignment und leere Zuordnung nie", async () => {
+  await testEnv.withSecurityRulesDisabled(async (context) => {
+    const db = context.firestore();
+    await setDoc(doc(db, "users", "legacy"), { role: "user", jagdbezirkId: BEZIRK, jaegerId: "member-jaeger" });
+    await setDoc(doc(db, "users", "unassigned"), { role: "user", jagdbezirkId: BEZIRK, jaegerId: "member-jaeger" });
+    await setDoc(doc(db, `jagdbezirke/${BEZIRK}/userAssignments`, "unassigned"), { jaegerId: "" });
+    await setDoc(doc(db, entryPath("empty-hunter")), validEntry({ jaegerId: "", userId: "unassigned" }));
+    const noHunter = validEntry({ userId: "unassigned" });
+    delete noHunter.jaegerId;
+    await setDoc(doc(db, entryPath("missing-hunter")), noHunter);
+  });
+  const legacy = testEnv.authenticatedContext("legacy").firestore();
+  await assertSucceeds(getDoc(doc(legacy, entryPath("assigned-approved"))));
+  await assertSucceeds(getDocs(query(collection(legacy, `jagdbezirke/${BEZIRK}/eintraege`), where("jaegerId", "==", "member-jaeger"))));
+  const unassigned = testEnv.authenticatedContext("unassigned").firestore();
+  await assertFails(getDoc(doc(unassigned, entryPath("assigned-approved"))));
+  await assertFails(getDoc(doc(unassigned, entryPath("empty-hunter"))));
+  await assertFails(getDoc(doc(unassigned, entryPath("missing-hunter"))));
+  await assertFails(deleteDoc(doc(unassigned, entryPath("empty-hunter"))));
+});
+
+test("Admins lesen eigenen Bezirk; frühere Erfasser und fremde Bezirke erhalten keinen Zugriff", async () => {
+  const admin = testEnv.authenticatedContext(ADMIN).firestore();
+  await assertSucceeds(getDocs(collection(admin, `jagdbezirke/${BEZIRK}/eintraege`)));
+  const foreign = testEnv.authenticatedContext(FOREIGN_ADMIN).firestore();
+  await assertFails(getDoc(doc(foreign, entryPath("assigned-approved"))));
+  await testEnv.withSecurityRulesDisabled(async (context) => {
+    await setDoc(doc(context.firestore(), `jagdbezirke/${FOREIGN_BEZIRK}/eintraege/old`), validEntry({ userId: MEMBER, jagdbezirkId: FOREIGN_BEZIRK }));
+  });
+  const member = testEnv.authenticatedContext(MEMBER).firestore();
+  await assertFails(getDoc(doc(member, `jagdbezirke/${FOREIGN_BEZIRK}/eintraege/old`)));
 });
 
 // Der wichtigste Test: die Verschärfung darf den normalen Schreibpfad nicht

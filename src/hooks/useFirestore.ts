@@ -110,11 +110,14 @@ export const useFirestore = () => {
     return collection(db, `jagdbezirke/${currentUser.jagdbezirkId}/eintraege`);
   }, [currentUser?.jagdbezirkId]);
 
-  const activeKey = streckenCollectionRef && isUserAuthenticated(currentUser) ? streckenCollectionRef.path : '';
-  const eintraege = activeKey !== '' && loadedEintraege.key === activeKey ? loadedEintraege.list : EMPTY_EINTRAEGE;
+  const activeKey = streckenCollectionRef && isUserAuthenticated(currentUser)
+    ? JSON.stringify([streckenCollectionRef.path, currentUser.uid, currentUser.role, currentUser.jaegerId ?? ''])
+    : '';
+  const noAssignment = !!currentUser && !isAdmin(currentUser) && !currentUser.jaegerId;
+  const eintraege = !noAssignment && activeKey !== '' && loadedEintraege.key === activeKey ? loadedEintraege.list : EMPTY_EINTRAEGE;
   // Lädt, solange für die aktive Collection noch keine Daten angekommen sind
   // (und kein Fehler vorliegt) oder eine Aktion das Busy-Flag gesetzt hat.
-  const loading = activeKey !== '' && ((loadedEintraege.key !== activeKey && !error) || loadingRaw);
+  const loading = activeKey !== '' && ((!noAssignment && loadedEintraege.key !== activeKey && !error) || loadingRaw);
 
   // Helper function to manually fetch data (iOS PWA fallback)
   const manualFetch = useCallback(async () => {
@@ -124,30 +127,21 @@ export const useFirestore = () => {
 
     try {
       if (!isAdmin(currentUser)) {
-        const q1 = query(streckenCollectionRef, where("userId", "==", currentUser.uid));
-        const [snap1, snap2] = await Promise.all([
-          getDocs(q1),
-          currentUser.jaegerId 
-            ? getDocs(query(streckenCollectionRef, where("jaegerId", "==", currentUser.jaegerId)))
-            : Promise.resolve({ docs: [] })
-        ]);
-        
-        const map = new Map<string, Eintrag>();
-        snap1.docs.forEach(doc => map.set(doc.id, { ...doc.data(), id: doc.id } as Eintrag));
-        snap2.docs.forEach(doc => map.set(doc.id, { ...doc.data(), id: doc.id } as Eintrag));
-        
-        const geladeneEintraege = Array.from(map.values());
-        setLoadedEintraege({ key: streckenCollectionRef.path, list: geladeneEintraege });
+        if (!currentUser.jaegerId) return;
+        const q = query(streckenCollectionRef, where("jaegerId", "==", currentUser.jaegerId));
+        const snapshot = await getDocs(q);
+        const geladeneEintraege = snapshot.docs.map(doc => ({ ...doc.data(), id: doc.id } as Eintrag));
+        setLoadedEintraege({ key: activeKey, list: geladeneEintraege });
       } else {
         const q = query(streckenCollectionRef, orderBy("datum", "asc"));
         const data = await getDocs(q);
         const geladeneEintraege = data.docs.map(doc => ({ ...doc.data(), id: doc.id } as Eintrag));
-        setLoadedEintraege({ key: streckenCollectionRef.path, list: geladeneEintraege });
+        setLoadedEintraege({ key: activeKey, list: geladeneEintraege });
       }
     } catch (err) {
       console.error("Error in manual fetch:", err);
     }
-  }, [streckenCollectionRef, currentUser]);
+  }, [streckenCollectionRef, currentUser, activeKey]);
 
   // Set up real-time listener with onSnapshot
   useEffect(() => {
@@ -167,37 +161,13 @@ export const useFirestore = () => {
     };
 
     if (!isAdmin(currentUser)) {
-      const q1 = query(streckenCollectionRef, where("userId", "==", currentUser.uid));
-      const map1 = new Map<string, Eintrag>();
-      const map2 = new Map<string, Eintrag>();
-
-      const updateEintraege = () => {
-        const merged = new Map([...map1, ...map2]);
-        const geladeneEintraege = Array.from(merged.values());
-        setLoadedEintraege({ key: streckenCollectionRef.path, list: geladeneEintraege });
-      };
-
-      const unsub1 = onSnapshot(q1, (snapshot) => {
-        map1.clear();
-        snapshot.docs.forEach(doc => map1.set(doc.id, { ...doc.data(), id: doc.id } as Eintrag));
-        updateEintraege();
-      }, (err) => {
-        console.error("Query 1 (userId) failed:", err);
-        handleSnapshotError(err);
-      });
-      unsubscribes.push(unsub1);
-
       if (currentUser.jaegerId) {
-        const q2 = query(streckenCollectionRef, where("jaegerId", "==", currentUser.jaegerId));
-        const unsub2 = onSnapshot(q2, (snapshot) => {
-          map2.clear();
-          snapshot.docs.forEach(doc => map2.set(doc.id, { ...doc.data(), id: doc.id } as Eintrag));
-          updateEintraege();
-        }, (err) => {
-          console.error("Query 2 (jaegerId) failed:", err);
-          handleSnapshotError(err);
-        });
-        unsubscribes.push(unsub2);
+        const q = query(streckenCollectionRef, where("jaegerId", "==", currentUser.jaegerId));
+        const unsub = onSnapshot(q, (snapshot) => {
+          const list = snapshot.docs.map(doc => ({ ...doc.data(), id: doc.id } as Eintrag));
+          setLoadedEintraege({ key: activeKey, list });
+        }, handleSnapshotError);
+        unsubscribes.push(unsub);
       }
     } else {
       // Admin gets all entries
@@ -207,7 +177,7 @@ export const useFirestore = () => {
           ...doc.data(), 
           id: doc.id 
         } as Eintrag));
-        setLoadedEintraege({ key: streckenCollectionRef.path, list: geladeneEintraege });
+        setLoadedEintraege({ key: activeKey, list: geladeneEintraege });
       }, handleSnapshotError);
       unsubscribes.push(unsub);
     }
@@ -235,7 +205,7 @@ export const useFirestore = () => {
       unsubscribes.forEach(unsub => unsub());
       document.removeEventListener('visibilitychange', handleVisibilityChange);
     };
-  }, [streckenCollectionRef, currentUser, manualFetch]);
+  }, [streckenCollectionRef, currentUser, manualFetch, activeKey]);
 
   const addEintrag = useCallback(async (eintrag: Omit<Eintrag, 'id' | 'userId' | 'jagdbezirkId' | 'status'>) => {
     const errorMessage = getAuthErrorMessage(currentUser);
